@@ -279,6 +279,39 @@ def dataset_d(base: pd.DataFrame, cfg_d: dict) -> pd.DataFrame:
     return combined.sample(frac=1.0, random_state=cfg_d["seed_shuffle"]).reset_index(drop=True)
 
 
+def add_mi_subclass(df: pd.DataFrame, master: pd.DataFrame, scp: pd.DataFrame) -> pd.DataFrame:
+    """Add the MI codes at 100 and their MI subclass (AMI / IMI / LMI / PMI) to each ECG.
+
+    New columns (notebook 11):
+      mi_codes_100            list of MI codes at likelihood 100, written like "['ASMI', 'IMI']"
+      mi_diagnostic_subclass  for certain_mi rows, the subclasses of those codes joined with "; "
+                              (e.g. "AMI; IMI"); empty for all other rows
+    Used for the subclass-aware explainability analysis (AMI vs IMI).
+    """
+    # SCP code -> MI subclass, e.g. ASMI -> AMI, ILMI -> IMI
+    mi_scp = scp[scp["diagnostic_class"] == "MI"]
+    code_to_subclass = dict(zip(mi_scp["scp_code"], mi_scp["diagnostic_subclass"]))
+
+    codes = df["ecg_id"].map(master.set_index("ecg_id")["mi_codes_100"])
+
+    def subclass(codes_100, group):
+        if group != "certain_mi":
+            return pd.NA
+        found = []
+        for code in codes_100:
+            sub = code_to_subclass.get(code)
+            if sub and sub not in found:
+                found.append(sub)
+        return "; ".join(sorted(found)) if found else pd.NA
+
+    out = df.copy()
+    out["mi_codes_100"] = codes.apply(str)
+    out["mi_diagnostic_subclass"] = [
+        subclass(c, g) for c, g in zip(codes, out["main_3group"])
+    ]
+    return out
+
+
 def split_summary(base: pd.DataFrame) -> pd.DataFrame:
     """Number of ECGs per split (rows) and group (columns), with totals (paper Fig. 1 / Table II)."""
     table = pd.crosstab(base["split"], base["main_3group"])

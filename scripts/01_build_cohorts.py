@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from ecg_mi.config import load_yaml, resolve_path  # noqa: E402
 from ecg_mi.cohorts import (  # noqa: E402
+    add_mi_subclass,
     build_master_table,
     certain_only,
     dataset_d,
@@ -85,6 +86,11 @@ def main() -> None:
           f"uncertain_mi {counts.get('uncertain_mi', 0):,} [seed {d['seed_uncertain']}])")
     mi = train_d[train_d["main_3group"] != "pure_normal"]
     print(f"  MI cases come from {mi['patient_id'].nunique():,} patients")
+
+    # 7. MI subclasses (AMI / IMI / ...) on the certain-only test set, for explainability
+    test_sub = add_mi_subclass(certain_only(base[base["split"] == "test"]), master, scp)
+    print("\nMI subclasses in the certain-only test set:")
+    print(test_sub["mi_diagnostic_subclass"].value_counts().to_string())
 
 
 if __name__ == "__main__":
