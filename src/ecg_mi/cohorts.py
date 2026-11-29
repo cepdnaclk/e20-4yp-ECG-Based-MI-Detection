@@ -58,6 +58,11 @@ def _parse_scp_codes(s) -> dict:
         return {}
 
 
+def _per_row(df: pd.DataFrame, rule) -> list:
+    """Apply a row rule to every row. Unlike DataFrame.apply, an empty table gives []."""
+    return [rule(row) for _, row in df.iterrows()]
+
+
 def _unique_sorted(values) -> list:
     return sorted(v for v in set(values) if pd.notna(v))
 
@@ -69,7 +74,7 @@ def _diagnostic_long_table(db: pd.DataFrame, scp: pd.DataFrame) -> pd.DataFrame:
         for ecg_id, patient_id, codes in zip(db["ecg_id"], db["patient_id"], db["scp_codes"])
         for code, prob in _parse_scp_codes(codes).items()
     ]
-    scp_long = pd.DataFrame(rows).merge(
+    scp_long = pd.DataFrame(rows, columns=["ecg_id", "patient_id", "scp_code", "prob"]).merge(
         scp[["scp_code", "diagnostic", "diagnostic_class", "diagnostic_subclass"]],
         on="scp_code",
         how="left",
@@ -145,7 +150,7 @@ def build_master_table(db: pd.DataFrame, scp: pd.DataFrame) -> pd.DataFrame:
     """
     scp_diag = _diagnostic_long_table(db, scp)
     ecg_diag = _classes_per_ecg(scp_diag)
-    ecg_diag["normal_group"] = ecg_diag.apply(_normal_group, axis=1)
+    ecg_diag["normal_group"] = _per_row(ecg_diag, _normal_group)
 
     # MI codes and their likelihoods per ECG
     mi_agg = (
@@ -166,14 +171,14 @@ def build_master_table(db: pd.DataFrame, scp: pd.DataFrame) -> pd.DataFrame:
     ecg_diag["mi_prob_max"] = ecg_diag["mi_probs_any"].apply(
         lambda p: max(p) if isinstance(p, list) and p else 0.0
     )
-    ecg_diag["mi_group"] = ecg_diag.apply(_mi_group, axis=1)
+    ecg_diag["mi_group"] = _per_row(ecg_diag, _mi_group)
 
     # Attach metadata; left join keeps every ECG (those without diagnostic codes -> other)
     meta_cols = ["ecg_id", "patient_id", "validated_by_human", "strat_fold",
                  "filename_lr", "filename_hr"]
     master = db[meta_cols].merge(ecg_diag, on=["ecg_id", "patient_id"], how="left")
 
-    master["main_3group"] = master.apply(_main_3group, axis=1)
+    master["main_3group"] = _per_row(master, _main_3group)
     master["label_mi_vs_normal"] = master["main_3group"].map(
         {"pure_normal": 0, "certain_mi": 1, "uncertain_mi": 1}
     ).astype(float)
