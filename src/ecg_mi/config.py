@@ -8,10 +8,13 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+def resolve_path(path: str | Path) -> Path:
+    """Relative paths -> inside the repository; absolute paths (e.g. on the cluster) -> unchanged."""
+    path = Path(path)
+    return path if path.is_absolute() else REPO_ROOT / path
+
+
 def load_yaml(path: str | Path) -> dict:
     """Read a YAML file. Relative paths are resolved against the repository root."""
-    path = Path(path)
-    if not path.is_absolute():
-        path = REPO_ROOT / path
-    with open(path, encoding="utf-8") as f:
+    with open(resolve_path(path), encoding="utf-8") as f:
         return yaml.safe_load(f)

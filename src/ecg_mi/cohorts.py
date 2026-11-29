@@ -185,3 +185,60 @@ def build_master_table(db: pd.DataFrame, scp: pd.DataFrame) -> pd.DataFrame:
 
     return master[meta_cols + ["normal_group", "mi_group", "main_3group",
                                "label_mi_vs_normal", "mi_prob_max", "mi_codes_100"]]
+
+
+# ---------------------------------------------------------------------------
+# Splits and dataset variants
+# ---------------------------------------------------------------------------
+
+# Columns of every cohort CSV, in this order
+EXPERIMENT_COLUMNS = [
+    "ecg_id", "patient_id", "main_3group", "label_mi_vs_normal", "mi_prob_max",
+    "validated_by_human", "strat_fold", "split", "filename_lr", "filename_hr",
+]
+MAIN_GROUPS = ["pure_normal", "certain_mi", "uncertain_mi"]
+
+
+def experiment_base(master: pd.DataFrame, splits: dict) -> pd.DataFrame:
+    """Human-validated ECGs of the three main groups, with a train/val/test `split` column.
+
+    `splits` maps split name -> list of PTB-XL strat_folds, e.g.
+    {"train": [1, ..., 8], "val": [9], "test": [10]} (configs/cohorts.yaml).
+    """
+    fold_to_split = {fold: name for name, folds in splits.items() for fold in folds}
+
+    keep = (master["validated_by_human"] == True) & master["main_3group"].isin(MAIN_GROUPS)  # noqa: E712
+    base = master[keep].copy()
+    base["split"] = base["strat_fold"].map(fold_to_split)
+    return base[EXPERIMENT_COLUMNS]
+
+
+# Which groups each training-set variant contains (D is built by dataset_d, it needs sampling)
+TRAIN_VARIANT_GROUPS = {
+    "A": ["pure_normal", "certain_mi"],                  # certain MI only
+    "B": ["pure_normal", "uncertain_mi"],                # uncertain MI only (exploratory)
+    "C": ["pure_normal", "certain_mi", "uncertain_mi"],  # all MI
+}
+
+
+def train_variant(base: pd.DataFrame, name: str) -> pd.DataFrame:
+    """Training set of dataset A, B or C: the train split restricted to that variant's groups."""
+    if name not in TRAIN_VARIANT_GROUPS:
+        raise ValueError(f"Unknown variant {name!r}; expected one of {sorted(TRAIN_VARIANT_GROUPS)}")
+    train = base[base["split"] == "train"]
+    return train[train["main_3group"].isin(TRAIN_VARIANT_GROUPS[name])].copy()
+
+
+def certain_only(df: pd.DataFrame) -> pd.DataFrame:
+    """Remove uncertain MI, keeping pure_normal and certain_mi (used for val and test)."""
+    return df[df["main_3group"].isin(["pure_normal", "certain_mi"])].copy()
+
+
+def split_summary(base: pd.DataFrame) -> pd.DataFrame:
+    """Number of ECGs per split (rows) and group (columns), with totals (paper Fig. 1 / Table II)."""
+    table = pd.crosstab(base["split"], base["main_3group"])
+    table = table.reindex(index=["train", "val", "test"], columns=MAIN_GROUPS, fill_value=0)
+    table["total"] = table.sum(axis=1)
+    table.index.name = None
+    table.columns.name = None
+    return table
