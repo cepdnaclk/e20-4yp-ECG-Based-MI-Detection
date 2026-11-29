@@ -1,10 +1,13 @@
 """Step 01: build the cohort CSVs (which ECGs go into which dataset and split).
 
+Reads the PTB-XL metadata (ptbxl_database.csv, scp_statements.csv), labels every ECG,
+checks the counts against the paper and writes 7 CSV files: validation/test sets
+(certain labels only), training sets A/B/C/D, and the test set with MI subclasses.
+Every step prints what it produced.
+
 Usage (from anywhere):
     python scripts/01_build_cohorts.py
-    python scripts/01_build_cohorts.py --ptbxl-root /path/to/ptb-xl-1.0.3
-
-Work in progress: the script grows as each cohort function is added.
+    python scripts/01_build_cohorts.py --ptbxl-root /path/to/ptb-xl-1.0.3 --out data/cohorts
 """
 
 import argparse
@@ -16,15 +19,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from ecg_mi.config import load_yaml, resolve_path  # noqa: E402
 from ecg_mi.cohorts import (  # noqa: E402
-    add_mi_subclass,
+    build_all,
     build_master_table,
-    certain_only,
     check_counts,
-    dataset_d,
     experiment_base,
     load_ptbxl,
     split_summary,
-    train_variant,
+    write_all,
 )
 
 
@@ -35,13 +36,23 @@ def parse_args() -> argparse.Namespace:
                         help="folder with ptbxl_database.csv and scp_statements.csv")
     parser.add_argument("--config", default="configs/cohorts.yaml",
                         help="cohort settings (splits, dataset D, expected counts)")
+    parser.add_argument("--out", default=paths["cohorts_dir"],
+                        help="folder to write the cohort CSVs to")
     return parser.parse_args()
+
+
+def group_counts(df) -> str:
+    counts = df["main_3group"].value_counts()
+    return (f"pure_normal {counts.get('pure_normal', 0):,}, "
+            f"certain_mi {counts.get('certain_mi', 0):,}, "
+            f"uncertain_mi {counts.get('uncertain_mi', 0):,}")
 
 
 def main() -> None:
     args = parse_args()
     cfg = load_yaml(args.config)
     ptbxl_root = resolve_path(args.ptbxl_root)
+    out_dir = resolve_path(args.out)
 
     # 1. Read PTB-XL metadata
     db, scp = load_ptbxl(ptbxl_root)
@@ -65,41 +76,39 @@ def main() -> None:
         check_counts(base, expected)
         print("OK: counts match the paper (Table I / II)")
 
-    # 4. Training sets of datasets A, B, C (val/test are shared by all datasets)
-    print("\nTraining sets:")
-    for name in ["A", "B", "C"]:
-        train = train_variant(base, name)
-        counts = train["main_3group"].value_counts()
-        print(f"  Dataset {name}: {len(train):,} ECGs  "
-              f"(pure_normal {counts.get('pure_normal', 0):,}, "
-              f"certain_mi {counts.get('certain_mi', 0):,}, "
-              f"uncertain_mi {counts.get('uncertain_mi', 0):,})")
+    # 4. Build all cohort tables. Everything printed below comes from these tables,
+    #    i.e. exactly what gets saved.
+    frames = build_all(base, master, scp, cfg["dataset_d"])
 
-    # 5. Shared validation / test sets: full, and certain-only (uncertain MI removed)
-    print("\nValidation / test sets (shared by all datasets):")
+    # 5. Training sets of datasets A, B, C, D (val/test are shared by all datasets)
+    d = cfg["dataset_d"]
+    print("\nTraining sets:")
+    for name in ["A", "B", "C", "D"]:
+        train = frames[f"ptbxl_dataset{name}_train.csv"]
+        print(f"  Dataset {name}: {len(train):,} ECGs  ({group_counts(train)})")
+    train_d = frames["ptbxl_datasetD_train.csv"]
+    mi_d = train_d[train_d["main_3group"] != "pure_normal"]
+    print(f"  Dataset D: MI picked patient-wise (seeds {d['seed_certain']} / {d['seed_uncertain']}), "
+          f"from {mi_d['patient_id'].nunique():,} patients")
+
+    # 6. Shared validation / test sets: uncertain MI removed
+    print("\nValidation / test sets (shared by all datasets, uncertain MI removed):")
     for split in ["val", "test"]:
         full = base[base["split"] == split]
-        certain = certain_only(full)
-        counts = certain["main_3group"].value_counts()
-        print(f"  {split:4s}: {len(full):,} ECGs -> certain-only {len(certain):,} "
-              f"(pure_normal {counts.get('pure_normal', 0):,}, "
-              f"certain_mi {counts.get('certain_mi', 0):,})")
+        certain = frames[f"ptbxl_dataset_{split}_certain_vs_normal.csv"]
+        print(f"  {split:4s}: {len(full):,} ECGs -> {len(certain):,}  ({group_counts(certain)})")
 
-    # 6. Dataset D: size-matched mix, MI picked patient-wise with fixed seeds
-    d = cfg["dataset_d"]
-    train_d = dataset_d(base, d)
-    counts = train_d["main_3group"].value_counts()
-    print(f"\nDataset D: {len(train_d):,} ECGs  "
-          f"(pure_normal {counts.get('pure_normal', 0):,}, "
-          f"certain_mi {counts.get('certain_mi', 0):,} [seed {d['seed_certain']}], "
-          f"uncertain_mi {counts.get('uncertain_mi', 0):,} [seed {d['seed_uncertain']}])")
-    mi = train_d[train_d["main_3group"] != "pure_normal"]
-    print(f"  MI cases come from {mi['patient_id'].nunique():,} patients")
-
-    # 7. MI subclasses (AMI / IMI / ...) on the certain-only test set, for explainability
-    test_sub = add_mi_subclass(certain_only(base[base["split"] == "test"]), master, scp)
-    print("\nMI subclasses in the certain-only test set:")
+    # 7. MI subclasses (AMI / IMI / ...) on the test set, for explainability
+    test_sub = frames["ptbxl_dataset_test_certain_vs_normal_with_mi_subclass.csv"]
+    print("\nMI subclasses in the test set:")
     print(test_sub["mi_diagnostic_subclass"].value_counts().to_string())
+
+    # 8. Save
+    write_all(frames, out_dir)
+    print(f"\nSaved {len(frames)} files to {out_dir}:")
+    width = max(len(name) for name in frames)
+    for name, df in frames.items():
+        print(f"  {name:<{width}}  {len(df):>6,} rows")
 
 
 if __name__ == "__main__":

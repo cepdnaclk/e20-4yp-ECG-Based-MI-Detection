@@ -333,6 +333,38 @@ def check_counts(base: pd.DataFrame, expected: dict) -> None:
         raise ValueError("Cohort counts differ from the paper:\n  " + "\n  ".join(problems))
 
 
+def build_all(base: pd.DataFrame, master: pd.DataFrame, scp: pd.DataFrame,
+              cfg_d: dict) -> dict[str, pd.DataFrame]:
+    """The 7 cohort tables used by the paper, keyed by their CSV file name.
+
+    `base` comes from experiment_base, `master` from build_master_table,
+    `cfg_d` is the `dataset_d` section of configs/cohorts.yaml.
+    """
+    val = certain_only(base[base["split"] == "val"])
+    test = certain_only(base[base["split"] == "test"])
+    return {
+        # shared validation / test sets, certain labels only (what every model is evaluated on)
+        "ptbxl_dataset_val_certain_vs_normal.csv": val,
+        "ptbxl_dataset_test_certain_vs_normal.csv": test,
+        # training sets
+        "ptbxl_datasetA_train.csv": train_variant(base, "A"),
+        "ptbxl_datasetB_train.csv": train_variant(base, "B"),
+        "ptbxl_datasetC_train.csv": train_variant(base, "C"),
+        "ptbxl_datasetD_train.csv": dataset_d(base, cfg_d),
+        # certain-only test set with MI subclasses, for the explainability analysis
+        "ptbxl_dataset_test_certain_vs_normal_with_mi_subclass.csv":
+            add_mi_subclass(test, master, scp),
+    }
+
+
+def write_all(frames: dict[str, pd.DataFrame], out_dir: str | Path) -> None:
+    """Save each table as `out_dir/<name>` (no index column, Unix line endings on every OS)."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name, df in frames.items():
+        df.to_csv(out_dir / name, index=False, lineterminator="\n")
+
+
 def split_summary(base: pd.DataFrame) -> pd.DataFrame:
     """Number of ECGs per split (rows) and group (columns), with totals (paper Fig. 1 / Table II)."""
     table = pd.crosstab(base["split"], base["main_3group"])
