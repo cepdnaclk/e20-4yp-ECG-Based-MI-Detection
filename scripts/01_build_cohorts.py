@@ -19,6 +19,7 @@ from ecg_mi.cohorts import (  # noqa: E402
     add_mi_subclass,
     build_master_table,
     certain_only,
+    check_counts,
     dataset_d,
     experiment_base,
     load_ptbxl,
@@ -55,6 +56,14 @@ def main() -> None:
     base = experiment_base(master, cfg["splits"])
     print(f"\nHuman-validated ECGs used in the study: {len(base):,}")
     print(split_summary(base).to_string())
+
+    # Paper check: stop here (before anything is saved) if counts differ from the paper
+    expected = cfg.get("expected")
+    if expected is None:
+        print("WARNING: no 'expected' counts in config - paper checks skipped.")
+    else:
+        check_counts(base, expected)
+        print("OK: counts match the paper (Table I / II)")
 
     # 4. Training sets of datasets A, B, C (val/test are shared by all datasets)
     print("\nTraining sets:")

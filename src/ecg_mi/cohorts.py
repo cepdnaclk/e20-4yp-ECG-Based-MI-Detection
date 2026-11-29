@@ -312,6 +312,27 @@ def add_mi_subclass(df: pd.DataFrame, master: pd.DataFrame, scp: pd.DataFrame) -
     return out
 
 
+def check_counts(base: pd.DataFrame, expected: dict) -> None:
+    """Compare group counts with the paper's numbers; raise ValueError listing every mismatch.
+
+    `expected` is the `expected` section of configs/cohorts.yaml. Each part is optional:
+      human_validated: {group: count}   all splits together (paper Table I)
+      train / val / test: {group: count} per split (paper Table II / Fig. 1)
+    """
+    summary = split_summary(base)
+    actual = {split: summary.loc[split].to_dict() for split in summary.index}
+    actual["human_validated"] = summary.drop(columns="total").sum().to_dict()
+
+    problems = []
+    for section, groups in expected.items():
+        for group, exp in groups.items():
+            got = int(actual.get(section, {}).get(group, 0))
+            if got != exp:
+                problems.append(f"{section} / {group}: got {got}, expected {exp}")
+    if problems:
+        raise ValueError("Cohort counts differ from the paper:\n  " + "\n  ".join(problems))
+
+
 def split_summary(base: pd.DataFrame) -> pd.DataFrame:
     """Number of ECGs per split (rows) and group (columns), with totals (paper Fig. 1 / Table II)."""
     table = pd.crosstab(base["split"], base["main_3group"])
