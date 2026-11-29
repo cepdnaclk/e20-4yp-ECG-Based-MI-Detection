@@ -18,6 +18,7 @@ from ecg_mi.config import load_yaml, resolve_path  # noqa: E402
 from ecg_mi.cohorts import (  # noqa: E402
     build_master_table,
     certain_only,
+    dataset_d,
     experiment_base,
     load_ptbxl,
     split_summary,
@@ -73,6 +74,17 @@ def main() -> None:
         print(f"  {split:4s}: {len(full):,} ECGs -> certain-only {len(certain):,} "
               f"(pure_normal {counts.get('pure_normal', 0):,}, "
               f"certain_mi {counts.get('certain_mi', 0):,})")
+
+    # 6. Dataset D: size-matched mix, MI picked patient-wise with fixed seeds
+    d = cfg["dataset_d"]
+    train_d = dataset_d(base, d)
+    counts = train_d["main_3group"].value_counts()
+    print(f"\nDataset D: {len(train_d):,} ECGs  "
+          f"(pure_normal {counts.get('pure_normal', 0):,}, "
+          f"certain_mi {counts.get('certain_mi', 0):,} [seed {d['seed_certain']}], "
+          f"uncertain_mi {counts.get('uncertain_mi', 0):,} [seed {d['seed_uncertain']}])")
+    mi = train_d[train_d["main_3group"] != "pure_normal"]
+    print(f"  MI cases come from {mi['patient_id'].nunique():,} patients")
 
 
 if __name__ == "__main__":

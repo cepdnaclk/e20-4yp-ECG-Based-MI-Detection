@@ -234,6 +234,51 @@ def certain_only(df: pd.DataFrame) -> pd.DataFrame:
     return df[df["main_3group"].isin(["pure_normal", "certain_mi"])].copy()
 
 
+def sample_patient_wise_exact(pool: pd.DataFrame, n: int, seed: int) -> pd.DataFrame:
+    """Pick exactly `n` ECGs from `pool`, taking whole patients at a time.
+
+    1. Shuffle the pool's patients (random order fixed by `seed`).
+    2. Add patients, with all their ECGs, until there are at least `n` ECGs.
+    3. If that overshoots, randomly drop ECGs from the selected patients to get exactly `n`.
+    """
+    if len(pool) < n:
+        raise ValueError(f"Pool has only {len(pool)} ECGs but {n} were requested.")
+
+    patient_ids = pool["patient_id"].unique().copy()
+    np.random.default_rng(seed).shuffle(patient_ids)
+    ecgs_per_patient = pool.groupby("patient_id")["ecg_id"].count().to_dict()
+
+    selected, running = [], 0
+    for pid in patient_ids:
+        selected.append(pid)
+        running += ecgs_per_patient[pid]
+        if running >= n:
+            break
+
+    chosen = pool[pool["patient_id"].isin(selected)].copy()
+    if len(chosen) > n:
+        chosen = chosen.sample(n=n, random_state=seed).copy()
+    return chosen
+
+
+def dataset_d(base: pd.DataFrame, cfg_d: dict) -> pd.DataFrame:
+    """Training set of dataset D: all train pure_normal + a size-matched certain/uncertain MI mix.
+
+    `cfg_d` is the `dataset_d` section of configs/cohorts.yaml
+    (n_certain, n_uncertain, seed_certain, seed_uncertain, seed_shuffle).
+    """
+    train = base[base["split"] == "train"]
+    pure = train[train["main_3group"] == "pure_normal"]
+    certain = sample_patient_wise_exact(
+        train[train["main_3group"] == "certain_mi"], cfg_d["n_certain"], cfg_d["seed_certain"])
+    uncertain = sample_patient_wise_exact(
+        train[train["main_3group"] == "uncertain_mi"], cfg_d["n_uncertain"], cfg_d["seed_uncertain"])
+
+    combined = pd.concat([pure, certain, uncertain], axis=0)
+    # Shuffle rows so normal and MI are not grouped in blocks
+    return combined.sample(frac=1.0, random_state=cfg_d["seed_shuffle"]).reset_index(drop=True)
+
+
 def split_summary(base: pd.DataFrame) -> pd.DataFrame:
     """Number of ECGs per split (rows) and group (columns), with totals (paper Fig. 1 / Table II)."""
     table = pd.crosstab(base["split"], base["main_3group"])
